@@ -84,6 +84,13 @@ func (e *Engine) handleEvent(ev *ParsedEvent, ip *layers.IPv4) {
 	if ev.SrcIP != nil && e.localIPs[ev.SrcIP.String()] {
 		return
 	}
+	// 目的地址是采集主机自身（网关/控制台 NodePort）的流量属于在线模式，
+	// 由网关内的 ai-shadow-detect 检测并上报。若这里也算作旁路影子 AI，
+	// 同一个请求会因为多包解析被重复计数（实测 2 次访问放大成 30 条事件），
+	// 页面 requestCount 与真实访问量完全脱节。
+	if ev.DstIP != nil && e.localIPs[ev.DstIP.String()] {
+		return
+	}
 	category, risk, matched := ClassifyFull(ev.Domain)
 	blocked := e.cfg.IsBlocked(ev.Domain, category, matched)
 
