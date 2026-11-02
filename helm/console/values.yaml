@@ -76,7 +76,13 @@ image:
 imagePullSecrets: []
 name: ""
 
-podEnvs: {}
+# 容器时区必须与数据库会话时区一致（MySQL 容器 TZ=Asia/Shanghai，存的是本地墙钟字面值）。
+# 容器默认 UTC 时，Hibernate 把 DATETIME 字面值当 UTC 解释，实体路径整体偏 8 小时：
+#   同一张事件页上，明细表时间比趋势图柱子早 8 小时；而按时间窗过滤的明细与按 SQL 聚合的 KPI
+#   也会差 8 小时。数据源 URL 里写的是 serverTimezone=Asia/Shanghai，这里让 JVM 与它对齐。
+# 想改回 UTC，必须同时把 URL 的 serverTimezone 改成 UTC——只改一处会让偏移换个方向出现。
+podEnvs:
+  TZ: Asia/Shanghai
 
 podAnnotations: {}
 
