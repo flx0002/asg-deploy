@@ -29,6 +29,9 @@ higress-console:
 
 # redis 持久化（与现网已验证 release values 一致；kind 默认 standard StorageClass）
 higress-core:
+  gateway:
+    service:
+      externalTrafficPolicy: Local   # 数据面源 IP 保留；配合宿主机 DNAT 脚本 scripts/asg-real-srcip.sh
   redis:
     redis:
       persistence:
