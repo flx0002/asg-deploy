@@ -38,43 +38,36 @@ func main() {
 	if err != nil {
 		log.Fatalf("配置加载失败: %v", err)
 	}
-	log.Printf("[init] asg-bypass-guard 启动: version=%s commit=%s iface=%s mode=%s port_policy=%s",
-		version, commit, cfg.Interface, cfg.Mode, cfg.PortPolicy)
+	log.Printf("[init] asg-bypass-guard 启动: version=%s commit=%s ifaces=%v mode=%s port_policy=%s",
+		version, commit, cfg.CaptureIfaces(), cfg.Mode, cfg.PortPolicy)
 
-	// 1. 指标服务
+	// 1. 指标服务（含 /nics 网口探测）
 	StartMetrics(cfg.MetricsPort)
 
-	// 2. 注入器（AF_PACKET 发包）
-	injectIface := cfg.ControlInterface
-	if injectIface == "" {
-		injectIface = cfg.Interface
-	}
-	injector, err := NewInjector(injectIface)
-	if err != nil {
-		log.Fatalf("注入器初始化失败: %v", err)
-	}
-	defer injector.Close()
-
-	// 3. 引擎
+	// 2. 引擎（注入器按回注口懒创建，启动时预建校验）
 	sessions := NewSessionTable()
 	reporter := NewReporter(cfg)
 	defer reporter.Close()
-	engine := NewEngine(cfg, sessions, reporter, injector)
+	engine := NewEngine(cfg, sessions, reporter)
+	if err := engine.EnsureInjectors(); err != nil {
+		log.Fatalf("注入器初始化失败: %v", err)
+	}
 
-	// 4. 策略联动
-	pm := NewPolicyManager(cfg, engine)
-	go pm.Run()
-	defer pm.Close()
-
-	// 5. 采集主循环
+	// 3. 采集管理器（多网口抓包，支持策略轮询热重载）
 	capture, err := OpenCapture(cfg)
 	if err != nil {
 		log.Fatalf("抓包初始化失败: %v", err)
 	}
-	defer capture.Close()
+	capMgr := NewCaptureManager(cfg, engine, capture)
+	defer capMgr.Close()
 	go capture.Run(engine)
 
-	// 6. 信号处理
+	// 4. 策略联动
+	pm := NewPolicyManager(cfg, engine, capMgr)
+	go pm.Run()
+	defer pm.Close()
+
+	// 5. 信号处理
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig

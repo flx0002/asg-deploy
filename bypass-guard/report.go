@@ -5,7 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,17 +217,23 @@ var (
 		Name: "ai_shadow_bypass_guard_build_info",
 		Help: "Bypass collector build info (constant 1; labels carry version/commit/date)",
 	}, []string{"version", "commit", "date"})
+	// ai_shadow_bypass_promisc_enabled 采集口混杂是否生效；0 = 镜像流量不可见、旁路检测整体失效
+	bypassPromiscEnabled = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "ai_shadow_bypass_promisc_enabled",
+		Help: "Capture iface promiscuous mode (1=active; 0=disabled or setup failed, SPAN mirror traffic invisible)",
+	}, []string{"iface"})
 )
 
 func init() {
-	prometheus.MustRegister(bypassRequests, bypassBlocked, bypassPackets, bypassDropped, bypassBuildInfo)
+	prometheus.MustRegister(bypassRequests, bypassBlocked, bypassPackets, bypassDropped, bypassBuildInfo, bypassPromiscEnabled)
 	bypassBuildInfo.WithLabelValues(version, commit, buildDate).Set(1)
 }
 
-// StartMetrics 启动 Prometheus 指标服务
+// StartMetrics 启动 Prometheus 指标服务（/metrics + /nics 网口探测）
 func StartMetrics(port int) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
+	mux.HandleFunc("/nics", handleNics)
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: mux}
 	go func() {
 		log.Printf("[metrics] Prometheus 指标服务启动 :%d", port)
@@ -231,4 +242,62 @@ func StartMetrics(port int) *http.Server {
 		}
 	}()
 	return srv
+}
+
+// nicInfo 物理网口实况（供 Console 采集配置页展示）
+type nicInfo struct {
+	Name  string `json:"name"`
+	Oper  string `json:"oper"`  // up / down（operstate）
+	Speed string `json:"speed"` // 如 "1000Mb/s"；链路不通时为空
+}
+
+// virtualIfacePrefixes 非物理网口前缀：网口清单只报硬件口（镜像口对接用），
+// veth/网桥/docker 等虚拟口混进来会把配置页淹掉
+var virtualIfacePrefixes = []string{"lo", "veth", "br-", "docker", "flannel", "cni", "calico", "weave", "virbr", "tun", "tap", "kube"}
+
+func isVirtualIface(name string) bool {
+	for _, prefix := range virtualIfacePrefixes {
+		if name == prefix || strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// probeNics 探测本机物理网口清单（name/oper/speed）
+func probeNics() []nicInfo {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		log.Printf("[nics] 网口探测失败: %v", err)
+		return []nicInfo{}
+	}
+	out := make([]nicInfo, 0, len(ifaces))
+	for _, iface := range ifaces {
+		name := iface.Name
+		if isVirtualIface(name) {
+			continue
+		}
+		oper := "down"
+		if data, err := os.ReadFile("/sys/class/net/" + name + "/operstate"); err == nil {
+			if strings.TrimSpace(string(data)) == "up" {
+				oper = "up"
+			}
+		}
+		speed := ""
+		if data, err := os.ReadFile("/sys/class/net/" + name + "/speed"); err == nil {
+			if v, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && v > 0 {
+				speed = fmt.Sprintf("%dMb/s", v)
+			}
+		}
+		out = append(out, nicInfo{Name: name, Oper: oper, Speed: speed})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func handleNics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(probeNics()); err != nil {
+		log.Printf("[nics] 响应序列化失败: %v", err)
+	}
 }

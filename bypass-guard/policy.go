@@ -12,20 +12,23 @@ import (
 // PolicyManager Console 策略联动轮询：
 // - detect-mode：运行模式（monitoring/enforcement）
 // - dns-policy：域名授权策略（提取 blocked 域名清单）
+// - capture-config：旁路采集口/回注口配置（变更时热重载抓包）
 // Console 不可达时保持本地兜底配置，不中断采集
 type PolicyManager struct {
-	cfg    *Config
-	engine *Engine
-	client *http.Client
-	done   chan struct{}
+	cfg        *Config
+	engine     *Engine
+	captureMgr *CaptureManager
+	client     *http.Client
+	done       chan struct{}
 }
 
-func NewPolicyManager(cfg *Config, engine *Engine) *PolicyManager {
+func NewPolicyManager(cfg *Config, engine *Engine, captureMgr *CaptureManager) *PolicyManager {
 	return &PolicyManager{
-		cfg:    cfg,
-		engine: engine,
-		client: &http.Client{Timeout: 5 * time.Second},
-		done:   make(chan struct{}),
+		cfg:        cfg,
+		engine:     engine,
+		captureMgr: captureMgr,
+		client:     &http.Client{Timeout: 5 * time.Second},
+		done:       make(chan struct{}),
 	}
 }
 
@@ -66,6 +69,13 @@ func (p *PolicyManager) sync() {
 		} else {
 			log.Printf("[policy] 策略更新: blocked=%d authorized=%d categories=未下发（保留现有，当前=%d）",
 				len(blocked), len(authorized), DynamicCategoryCount())
+		}
+	}
+	// 3. 采集配置（采集口/回注口；Console 未配置时保持本地 yaml，变更时热重载）
+	if ifaces, controls, configured, ok := p.fetchCaptureConfig(); ok {
+		if p.cfg.SetCaptureOverride(ifaces, controls, configured) {
+			log.Printf("[policy] 采集配置变更: configured=%v ifaces=%v（热重载）", configured, ifaces)
+			p.captureMgr.Reload()
 		}
 	}
 }
@@ -142,6 +152,43 @@ func (p *PolicyManager) fetchPolicy() (blocked, authorized []string, cats []Cate
 		return b, a, nil, true
 	}
 	return nil, nil, nil, false
+}
+
+// fetchCaptureConfig 拉取旁路采集配置。
+// interfaces 为 null/缺失 = Console 未配置（沿用本地 yaml，configured=false）；
+// 显式空数组 = 停止采集（configured=true）。
+func (p *PolicyManager) fetchCaptureConfig() (ifaces []string, controls map[string]string, configured, ok bool) {
+	url := p.cfg.ConsoleBase + "/v1/ai-shadow/capture/config"
+	resp, err := p.client.Get(url)
+	if err != nil {
+		log.Printf("[policy] capture-config 拉取失败: %v", err)
+		return nil, nil, false, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		log.Printf("[policy] capture-config 返回 %d", resp.StatusCode)
+		return nil, nil, false, false
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, false, false
+	}
+	// Console 统一包装 {success,data:{interfaces,controlInterfaces}}；
+	// interfaces 用指针区分 null（未配置）与 []（显式关闭）。
+	var r struct {
+		Data *struct {
+			Interfaces        *[]string         `json:"interfaces"`
+			ControlInterfaces map[string]string `json:"controlInterfaces"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &r); err != nil || r.Data == nil {
+		log.Printf("[policy] capture-config 解析失败: %v", err)
+		return nil, nil, false, false
+	}
+	if r.Data.Interfaces == nil {
+		return nil, nil, false, true
+	}
+	return *r.Data.Interfaces, r.Data.ControlInterfaces, true, true
 }
 
 type policyEntry struct {

@@ -9,27 +9,32 @@ import (
 
 // Config 旁路采集与阻断引擎配置
 type Config struct {
-	Interface          string    `yaml:"interface"`
-	ControlInterface   string    `yaml:"control_interface"`
-	SnapLen            int       `yaml:"snap_len"`
-	Promisc            bool      `yaml:"promisc"`
-	Protocols          Protocols `yaml:"protocols"`
-	PortPolicy         string    `yaml:"port_policy"`
-	FixedPorts         []uint16  `yaml:"fixed_ports"`
-	Mode               string    `yaml:"mode"`
-	ConsoleBase        string    `yaml:"console_base"`
-	CollectorToken     string    `yaml:"collector_token"`
-	PolicyPollSeconds  int       `yaml:"policy_poll_seconds"`
-	MetricsPort        int       `yaml:"metrics_port"`
-	DomainBlacklist    []string  `yaml:"domain_blacklist"`
-	DNSPoison          string    `yaml:"dns_poison"`
-	ReportDedupSeconds int       `yaml:"report_dedup_seconds"` // 非阻断事件入库去重窗口(秒)，<=0 关闭
-	ExcludeSrcIPs      []string  `yaml:"exclude_src_ips"`      // 额外排除的源 IP（采集器自身 IP 已自动纳入）
+	Interface          string            `yaml:"interface"`          // 单口（兼容旧配置）
+	Interfaces         []string          `yaml:"interfaces"`         // 多口采集；优先于 interface
+	ControlInterface   string            `yaml:"control_interface"`  // 单口回注（兼容旧配置）；空 = 同口收发
+	ControlInterfaces  map[string]string `yaml:"control_interfaces"` // 每口回注映射：值 "" = 不注入，缺省 = 同口
+	SnapLen            int               `yaml:"snap_len"`
+	Promisc            bool              `yaml:"promisc"`
+	Protocols          Protocols         `yaml:"protocols"`
+	PortPolicy         string            `yaml:"port_policy"`
+	FixedPorts         []uint16          `yaml:"fixed_ports"`
+	Mode               string            `yaml:"mode"`
+	ConsoleBase        string            `yaml:"console_base"`
+	CollectorToken     string            `yaml:"collector_token"`
+	PolicyPollSeconds  int               `yaml:"policy_poll_seconds"`
+	MetricsPort        int               `yaml:"metrics_port"`
+	DomainBlacklist    []string          `yaml:"domain_blacklist"`
+	DNSPoison          string            `yaml:"dns_poison"`
+	ReportDedupSeconds int               `yaml:"report_dedup_seconds"` // 非阻断事件入库去重窗口(秒)，<=0 关闭
+	ExcludeSrcIPs      []string          `yaml:"exclude_src_ips"`      // 额外排除的源 IP（采集器自身 IP 已自动纳入）
 	// 运行时状态（由策略轮询更新，非配置）
-	mu            sync.RWMutex
-	blacklistMap  map[string]bool
-	authorizedMap map[string]bool // Console 授权放行清单（dns-policy authorizedDomains）
-	policyActive  bool            // Console 策略是否已联动（authorized 清单生效）
+	mu               sync.RWMutex
+	blacklistMap     map[string]bool
+	authorizedMap    map[string]bool   // Console 授权放行清单（dns-policy authorizedDomains）
+	policyActive     bool              // Console 策略是否已联动（authorized 清单生效）
+	overrideIfaces   []string          // Console 下发的采集口（overrideSet 时生效）
+	overrideControls map[string]string // Console 下发的回注映射
+	overrideSet      bool              // Console 是否已下发采集配置（区分「未配置」与「显式空」）
 }
 
 type Protocols struct {
@@ -150,4 +155,88 @@ func (c *Config) IsProtocolEnabled(p string) bool {
 		return c.Protocols.HTTPS
 	}
 	return false
+}
+
+// CaptureIfaces 当前生效的采集口：Console 下发优先，否则用 yaml 的 interfaces/interface。
+// 返回空切片表示显式关闭采集。
+func (c *Config) CaptureIfaces() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.overrideSet {
+		return append([]string(nil), c.overrideIfaces...)
+	}
+	if len(c.Interfaces) > 0 {
+		return append([]string(nil), c.Interfaces...)
+	}
+	return []string{c.Interface}
+}
+
+// ControlFor 采集口对应的回注口。返回 "" 表示不注入；映射缺省 = 同口。
+// 兼容旧字段语义：单口模式下 control_interface 为空 = 同口收发。
+func (c *Config) ControlFor(capture string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.overrideSet {
+		if v, ok := c.overrideControls[capture]; ok {
+			return v
+		}
+		return capture
+	}
+	if v, ok := c.ControlInterfaces[capture]; ok {
+		return v
+	}
+	if len(c.Interfaces) <= 1 {
+		if c.ControlInterface == "" {
+			return capture
+		}
+		return c.ControlInterface
+	}
+	return capture
+}
+
+// SetCaptureOverride 由策略轮询更新采集配置。configured=false 表示 Console 未配置
+// （保持本地 yaml），true 表示 Console 显式配置（含空列表 = 停止采集）。
+// 返回是否有变化（供热重载判重）。
+func (c *Config) SetCaptureOverride(ifaces []string, controls map[string]string, configured bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changed := c.overrideSet != configured || !stringSliceSetEqual(c.overrideIfaces, ifaces) ||
+		!stringMapEqual(c.overrideControls, controls)
+	c.overrideIfaces = append([]string(nil), ifaces...)
+	c.overrideControls = make(map[string]string, len(controls))
+	for k, v := range controls {
+		c.overrideControls[k] = v
+	}
+	c.overrideSet = configured
+	return changed
+}
+
+// stringSliceSetEqual 无序比较（采集口集合与顺序无关）
+func stringSliceSetEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	m := make(map[string]int, len(a))
+	for _, s := range a {
+		m[s]++
+	}
+	for _, s := range b {
+		m[s]--
+		if m[s] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func stringMapEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
 }
