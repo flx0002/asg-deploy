@@ -40,6 +40,7 @@ type EventBody struct {
 	SrcIP      string `json:"srcIp"`
 	SessionID  string `json:"sessionId,omitempty"`
 	Detail     string `json:"detail"`
+	Reason     string `json:"reason,omitempty"`
 	EventTime  int64  `json:"eventTime"`
 }
 
@@ -68,7 +69,7 @@ func (r *Reporter) Close() {
 // Report 入队上报（异步批量，不阻塞抓包循环）
 // risk：分类库对齐后的风险等级（saas_ai=high / embedded_ai=medium / ai_agent=critical /
 // 兜底库 official/proxy=high opensource=medium / unknown=low）；阻断事件恒 critical
-func (r *Reporter) Report(ev *ParsedEvent, category string, risk string, blocked bool) {
+func (r *Reporter) Report(ev *ParsedEvent, category string, risk string, blocked bool, sessionID string, reason string) {
 	status := "monitored"
 	if blocked {
 		status = "blocked"
@@ -79,16 +80,18 @@ func (r *Reporter) Report(ev *ParsedEvent, category string, risk string, blocked
 	if blocked {
 		bypassBlocked.WithLabelValues(ev.Protocol).Inc()
 	}
-	// 入库去重：非阻断的重复 (proto,domain,srcIP) 在窗口内只落一条，防真实 AI 域名高频解析灌满事件表；
-	// 阻断事件恒入库（安全审计不可丢），不经去重。
+	// 入库去重默认关闭（ReportDedupSeconds<=0）：告警按会话折叠由 Console 负责，
+	// 数据面只打 session_id、流水必须全量，否则折叠后的 hit_count 会失真。
+	// 显式配置 >0 时作为应急限流阀：窗口内非阻断的重复 (proto,domain,srcIP) 只落一条；
+	// 阻断事件恒不经去重（安全审计不可丢）。
 	if !blocked && r.dedupHit(ev) {
 		return
 	}
 	// detail：基础字段 + TLS 指纹（HTTPS 场景）
-	detail := fmt.Sprintf(`{"protocol":"%s","srcPort":%d,"dstPort":%d,"method":"%s","uri":"%s"}`, ev.Protocol, ev.SrcPort, ev.DstPort, ev.Method, ev.URI)
+	detail := fmt.Sprintf(`{"protocol":"%s","dstIp":"%s","srcPort":%d,"dstPort":%d,"method":"%s","uri":"%s"}`, ev.Protocol, ev.DstIP.String(), ev.SrcPort, ev.DstPort, ev.Method, ev.URI)
 	if ev.JA3 != "" || ev.JA4 != "" {
-		detail = fmt.Sprintf(`{"protocol":"%s","srcPort":%d,"dstPort":%d,"method":"%s","uri":"%s","ja3":"%s","ja4":"%s"}`,
-			ev.Protocol, ev.SrcPort, ev.DstPort, ev.Method, ev.URI, ev.JA3, ev.JA4)
+		detail = fmt.Sprintf(`{"protocol":"%s","dstIp":"%s","srcPort":%d,"dstPort":%d,"method":"%s","uri":"%s","ja3":"%s","ja4":"%s"}`,
+			ev.Protocol, ev.DstIP.String(), ev.SrcPort, ev.DstPort, ev.Method, ev.URI, ev.JA3, ev.JA4)
 	}
 	body := EventBody{
 		DetectType: "bypass_ai_shadow",
@@ -98,8 +101,9 @@ func (r *Reporter) Report(ev *ParsedEvent, category string, risk string, blocked
 		Status:     status,
 		Source:     "bypass",
 		SrcIP:      ev.SrcIP.String(),
-		SessionID:  "",
+		SessionID:  sessionID,
 		Detail:     detail,
+		Reason:     reason,
 		EventTime:  time.Now().UnixMilli(),
 	}
 	select {

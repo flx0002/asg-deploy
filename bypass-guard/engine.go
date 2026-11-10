@@ -11,10 +11,11 @@ import (
 
 // Engine 引擎：协调采集、分类、上报、阻断、策略
 type Engine struct {
-	cfg      *Config
-	sessions *SessionTable
-	reporter *Reporter
-	done     chan struct{}
+	cfg        *Config
+	sessions   *SessionTable
+	reporter   *Reporter
+	sessionIDs *SessionResolver
+	done       chan struct{}
 
 	// 注入器按回注口懒创建并缓存（每个回注口一个 AF_PACKET 发包套接字）
 	injectors map[string]*Injector
@@ -30,13 +31,14 @@ type Engine struct {
 
 func NewEngine(cfg *Config, sessions *SessionTable, reporter *Reporter) *Engine {
 	return &Engine{
-		cfg:       cfg,
-		sessions:  sessions,
-		reporter:  reporter,
-		done:      make(chan struct{}),
-		injectors: map[string]*Injector{},
-		mode:      cfg.Mode,
-		localIPs:  localIPSet(cfg),
+		cfg:        cfg,
+		sessions:   sessions,
+		reporter:   reporter,
+		sessionIDs: NewSessionResolver(cfg.SessionMode),
+		done:       make(chan struct{}),
+		injectors:  map[string]*Injector{},
+		mode:       cfg.Mode,
+		localIPs:   localIPSet(cfg),
 	}
 }
 
@@ -165,9 +167,10 @@ func (e *Engine) handleEvent(ev *ParsedEvent, ip *layers.IPv4, iface string) {
 	// 过滤掉宿主机/系统/内部服务的普通 DNS 噪声(clamav/NTP/软件源/K8s 服务名等)，
 	// 否则 ai_shadow_detect_event 会被 unknown 事件灌满、只增不减（事件风暴）。
 	if matched || violation {
+		reason := bypassReason(violation, enforcing)
 		// 处置结果跟随运行模式：检测模式只记录(monitored)，管控模式才标拦截(blocked)。
 		// 违规判定与模式无关，不能拿它直接当处置结果上报，否则检测模式下会误报拦截。
-		e.reporter.Report(ev, category, risk, violation && enforcing)
+		e.reporter.Report(ev, category, risk, violation && enforcing, e.sessionIDs.Resolve(ev), reason)
 	}
 
 	// enforcement 模式 + 命中违规策略 → 注入阻断
@@ -228,4 +231,16 @@ func (e *Engine) recheckBlocked(sess *TcpSession, iface string) {
 	sess.LastRstSack = sess.ServerAck
 	log.Printf("[block] RST 跟随重扫 #%d（RCV.NXT 前进）: cack=%d sack=%d", sess.RstCount, sess.ClientAck, sess.ServerAck)
 	inj.SendRST(sess)
+}
+
+// bypassReason 判定原因：命中 AI 域名库 / 命中违规策略，并区分策略在检测与管控模式下的处置。
+// 与 status 分开：检测模式下命中违规策略是"仅记录"，不能标成已拦截。
+func bypassReason(violation bool, enforcing bool) string {
+	if !violation {
+		return "ai_domain_match"
+	}
+	if enforcing {
+		return "policy_blocked"
+	}
+	return "policy_violation"
 }

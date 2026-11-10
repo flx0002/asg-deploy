@@ -25,7 +25,8 @@ type Config struct {
 	MetricsPort        int               `yaml:"metrics_port"`
 	DomainBlacklist    []string          `yaml:"domain_blacklist"`
 	DNSPoison          string            `yaml:"dns_poison"`
-	ReportDedupSeconds int               `yaml:"report_dedup_seconds"` // 非阻断事件入库去重窗口(秒)，<=0 关闭
+	ReportDedupSeconds int               `yaml:"report_dedup_seconds"` // 入库去重窗口(秒)，默认 0=关闭(流水全量)；>0 仅作应急限流
+	SessionMode        string            `yaml:"session_mode"`          // 会话口径：空/five_tuple=5元组；domain=回退阶段1访问会话
 	ExcludeSrcIPs      []string          `yaml:"exclude_src_ips"`      // 额外排除的源 IP（采集器自身 IP 已自动纳入）
 	// 运行时状态（由策略轮询更新，非配置）
 	mu               sync.RWMutex
@@ -65,9 +66,8 @@ func LoadConfig(path string) (*Config, error) {
 	if cfg.MetricsPort == 0 {
 		cfg.MetricsPort = 9102
 	}
-	if cfg.ReportDedupSeconds == 0 {
-		cfg.ReportDedupSeconds = 60
-	}
+	// 去重默认关闭：告警按会话折叠由 Console 负责，数据面只打 session_id、流水必须全量，
+	// 否则折叠后的 hit_count 会失真。仅显式配置 report_dedup_seconds > 0 时作为应急限流阀。
 	if cfg.Mode != "enforcement" {
 		cfg.Mode = "monitoring"
 	}

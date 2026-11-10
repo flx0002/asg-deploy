@@ -33,6 +33,8 @@ type ParsedEvent struct {
 	// TLS 客户端指纹（HTTPS 场景，由 ClientHello 计算）
 	JA3 string
 	JA4 string
+	// SessionHint 业务会话 ID（明文 HTTP 的 x-agent-session-id）；HTTPS 加密流量取不到
+	SessionHint string
 }
 
 type netIP4 [4]byte
@@ -204,6 +206,7 @@ func parseTCPPayload(payload []byte, srcIP, dstIP net.IP, srcPort, dstPort uint1
 				DstIP:    dstIP,
 				SrcPort:  srcPort,
 				DstPort:  dstPort,
+				SessionHint: extractSessionHint(payload),
 			}
 		}
 	}
@@ -293,6 +296,22 @@ func extractHTTPHost(payload []byte) (host, uri string) {
 		return "", uri
 	}
 	return strings.TrimSpace(string(payload[valStart : valStart+valEnd])), uri
+}
+
+// extractSessionHint 从明文 HTTP 请求头提取业务会话 ID。
+// 旁路看不到 HTTPS 加密头，取不到时由 SessionResolver 降级为访问会话。
+func extractSessionHint(payload []byte) string {
+	const key = "\r\nx-agent-session-id:"
+	idx := bytes.Index(bytes.ToLower(payload), []byte(key))
+	if idx < 0 {
+		return ""
+	}
+	start := idx + len(key)
+	end := bytes.Index(payload[start:], []byte("\r\n"))
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(payload[start : start + end]))
 }
 
 // normalizeDomain 去掉端口与尾点，转小写
