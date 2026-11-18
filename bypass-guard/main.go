@@ -40,6 +40,10 @@ func main() {
 	}
 	log.Printf("[init] asg-bypass-guard 启动: version=%s commit=%s ifaces=%v mode=%s port_policy=%s",
 		version, commit, cfg.CaptureIfaces(), cfg.Mode, cfg.PortPolicy)
+	if !cfg.FeatureEnabled() {
+		// 上面的 ifaces 为空不是配置丢了：策略轮询读到明确开启后会自动恢复采集。
+		log.Printf("[init] 影子AI总开关待策略轮询确认，确认开启前不采集（fail-closed）")
+	}
 
 	// 1. 指标服务（含 /nics 网口探测）
 	StartMetrics(cfg.MetricsPort)

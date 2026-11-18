@@ -26,7 +26,7 @@ type Config struct {
 	DomainBlacklist    []string          `yaml:"domain_blacklist"`
 	DNSPoison          string            `yaml:"dns_poison"`
 	ReportDedupSeconds int               `yaml:"report_dedup_seconds"` // 入库去重窗口(秒)，默认 0=关闭(流水全量)；>0 仅作应急限流
-	SessionMode        string            `yaml:"session_mode"`          // 会话口径：空/five_tuple=5元组；domain=回退阶段1访问会话
+	SessionMode        string            `yaml:"session_mode"`         // 会话口径：空/five_tuple=5元组；domain=回退阶段1访问会话
 	ExcludeSrcIPs      []string          `yaml:"exclude_src_ips"`      // 额外排除的源 IP（采集器自身 IP 已自动纳入）
 	// 运行时状态（由策略轮询更新，非配置）
 	mu               sync.RWMutex
@@ -36,6 +36,9 @@ type Config struct {
 	overrideIfaces   []string          // Console 下发的采集口（overrideSet 时生效）
 	overrideControls map[string]string // Console 下发的回注映射
 	overrideSet      bool              // Console 是否已下发采集配置（区分「未配置」与「显式空」）
+	// 零值即「关闭」（fail-closed）：策略轮询读到明确开启后才会开始采集。
+	// 进程重启、Console 不可达、或任何绕过 LoadConfig 构造的场合都不会先抓包再等策略。
+	featureEnabled bool
 }
 
 type Protocols struct {
@@ -80,6 +83,24 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	cfg.authorizedMap = make(map[string]bool)
 	return cfg, nil
+}
+
+// SetFeatureEnabled 由策略轮询更新总开关，返回是否变化，供采集器决定是否热重载。
+// 只在 CaptureIfaces 上做门控，不改写 Console 下发的采集口与本地 yaml，
+// 所以重新开启时无需等 capture/config 拉取成功就能恢复原采集口。
+func (c *Config) SetFeatureEnabled(v bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changed := c.featureEnabled != v
+	c.featureEnabled = v
+	return changed
+}
+
+// FeatureEnabled 供 PolicyManager 取初值，保持与 Config 同一份状态。
+func (c *Config) FeatureEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.featureEnabled
 }
 
 // IsBlocked 判断域名是否应阻断：本地黑名单（精确+子域）∪ Console 策略（AI 域名非授权）
@@ -158,10 +179,13 @@ func (c *Config) IsProtocolEnabled(p string) bool {
 }
 
 // CaptureIfaces 当前生效的采集口：Console 下发优先，否则用 yaml 的 interfaces/interface。
-// 返回空切片表示显式关闭采集。
+// 总开关关闭时返回空（不采集），但不抹掉已保存的采集口配置。
 func (c *Config) CaptureIfaces() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	if !c.featureEnabled {
+		return nil
+	}
 	if c.overrideSet {
 		return append([]string(nil), c.overrideIfaces...)
 	}

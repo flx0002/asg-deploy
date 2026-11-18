@@ -265,10 +265,25 @@ type CaptureManager struct {
 	cfg     *Config
 	engine  *Engine
 	capture *Capture
+	// desired 是上一次成功收敛时的「期望采集口」，不是实际打开的口。
+	// 部分网口打开失败时实际口只是期望口的子集，拿实际口比较会每轮都判不一致，
+	// 导致 30 秒一次重开全部句柄、周期性断采。
+	desired []string
 }
 
 func NewCaptureManager(cfg *Config, engine *Engine, capture *Capture) *CaptureManager {
-	return &CaptureManager{cfg: cfg, engine: engine, capture: capture}
+	return &CaptureManager{cfg: cfg, engine: engine, capture: capture, desired: cfg.CaptureIfaces()}
+}
+
+// NeedsReload 上次收敛时记下的期望采集口是否落后于当前配置。
+// 比较「期望」而不是实际打开的句柄：
+//   - 全部打开失败时 Reload 不更新 desired，下一轮会继续重试，不会静默停采；
+//   - 部分打开失败时按 desired 视为已收敛，避免每轮重开全部句柄造成周期性断采；
+//   - 总开关关闭时期望为空，收敛后不会反复空转重开。
+func (m *CaptureManager) NeedsReload() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !stringSliceSetEqual(m.desired, m.cfg.CaptureIfaces())
 }
 
 // Reload 采集口集合变化时重开抓包；打开失败保留旧句柄继续采集（宁可晚一拍，不可断采）。
@@ -276,7 +291,7 @@ func (m *CaptureManager) Reload() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	desired := m.cfg.CaptureIfaces()
-	if stringSliceSetEqual(m.capture.ifaces, desired) {
+	if stringSliceSetEqual(m.desired, desired) {
 		return
 	}
 	next, err := OpenCapture(m.cfg)
@@ -286,6 +301,7 @@ func (m *CaptureManager) Reload() {
 	}
 	old := m.capture
 	m.capture = next
+	m.desired = desired
 	go next.Run(m.engine)
 	old.Close()
 	// 回注口按新配置收敛：不再被引用的注入器及时释放
