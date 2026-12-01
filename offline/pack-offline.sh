@@ -27,6 +27,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
 # waf-1.0.0 为 Higress 官方内置插件(built-in=true)，与 key-auth.internal 同模式：镜像本地化、CR 原样导出
 PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
+# 插件展示元数据(Console 插件页的名称/描述)唯一真源。managed=true 的插件在 [5] 导出时
+# 强制写入注解，避免源集群 CR 缺注解时把"插件页看不到名称和描述"固化进离线包。
+PLUGIN_META="$SCRIPT_DIR/plugin-metadata.json"
 
 echo "########## [0] 依赖与环境检查 ##########"
 for c in docker kubectl go python3 tar; do
@@ -35,6 +38,15 @@ done
 kubectl get ns "$NS" >/dev/null 2>&1 || { echo "!! kubectl 未连接到含 $NS 命名空间的集群"; exit 1; }
 [ -d "$DEPLOY_SRC/helm" ] || { echo "!! 未找到 $DEPLOY_SRC/helm"; exit 1; }
 [ -f "$BYPASS_SRC/config.yaml.example" ] || { echo "!! 未找到 $BYPASS_SRC/config.yaml.example"; exit 1; }
+[ -f "$PLUGIN_META" ] || { echo "!! 未找到插件元数据清单 $PLUGIN_META"; exit 1; }
+python3 - "$PLUGIN_META" "${PLUGIN_CRS[@]}" <<'PYEOF_META'
+import json,sys
+meta=json.load(open(sys.argv[1],encoding="utf-8")); want=set(sys.argv[2:])
+by_cr={p.get("cr"):p for p in meta["plugins"]}
+bad=[c for c in want if c not in by_cr]
+bad+=[c for c,p in by_cr.items() if p.get("managed") and (c not in want or not p.get("title") or not p.get("description"))]
+if bad: print("!! plugin-metadata.json 校验失败(未登记/不在 PLUGIN_CRS/缺 title 或 description)：%s" % ", ".join(sorted(set(bad)))); sys.exit(1)
+PYEOF_META
 
 echo "########## [1] 准备包目录 ##########"
 rm -rf "$WORK"
@@ -74,13 +86,15 @@ echo "########## [5] 导出 8 个 WasmPlugin CR 模板(url 占位符化) #######
 # 自研插件按 custom 归一化(见下 python 块)：强制 wasm-plugin-built-in=false 且
 # wasm-plugin-name=CR 名，防止源集群 CR 标签漂移(如被误标 built-in=true/旧名)被固化进离线包，
 # 导致目标环境 console 走内置目录查不到插件而 createEmptyInstance 抛 "Plugin not found"。
-# 注意：判据用显式自研集合，不能用 ai- 前缀——ai-quota 是 Higress 官方内置插件(仅镜像到本地
-# registry)，key-auth.internal 是官方内置实例，二者必须保持原样不被改成 custom。
+# 注意：判据来自 plugin-metadata.json 的 managed=true，不能用 ai- 前缀——ai-quota 是
+# Higress 官方内置插件(仅镜像到本地 registry)，key-auth.internal/waf 是官方内置，必须保持原样。
 for cr in "${PLUGIN_CRS[@]}"; do
   kubectl get wasmplugin "$cr" -n "$NS" -o json | python3 -c '
 import json,sys
 d=json.load(sys.stdin)
 cr=sys.argv[1]
+meta=json.load(open(sys.argv[2],encoding="utf-8"))
+managed={p["cr"]:p for p in meta["plugins"] if p.get("managed")}
 m=d.get("metadata",{})
 for k in ("creationTimestamp","resourceVersion","uid","generation","managedFields","selfLink"):
     m.pop(k,None)
@@ -89,14 +103,16 @@ ann.pop("kubectl.kubernetes.io/last-applied-configuration",None)
 if ann: m["annotations"]=ann
 else: m.pop("annotations",None)
 d.pop("status",None)
-# 仅对显式自研集合归一化为 custom；ai-quota / key-auth.internal 等 Higress 官方内置保持原样
-ASG_SELF_DEV={"ai-agent-guard","ai-pii-guard","ai-prompt-guard","ai-shadow-detect","ai-token-billing"}
-if cr in ASG_SELF_DEV:
+# 清单里 managed=true 的插件：归一化为 custom + 强制写回展示元数据(名称/描述)
+if cr in managed:
     labels=m.setdefault("labels",{})
     labels["higress.io/wasm-plugin-built-in"]="false"
     labels["higress.io/wasm-plugin-name"]=cr
-sys.stdout.write(json.dumps(d,ensure_ascii=False))
-' "$cr" | sed -E 's#oci://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:5000/#oci://__REGISTRY__:5000/#g' \
+    ann=m.setdefault("annotations",{})
+    ann["higress.io/wasm-plugin-title"]=managed[cr]["title"]
+    ann["higress.io/wasm-plugin-description"]=managed[cr]["description"]
+sys.stdout.buffer.write(json.dumps(d,ensure_ascii=False).encode("utf-8"))
+' "$cr" "$PLUGIN_META" | sed -E 's#oci://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:5000/#oci://__REGISTRY__:5000/#g' \
     > "$PKG/manifests/wasmplugins/${cr}.json"
   printf '  %-22s %s\n' "${cr}.json" "$(grep -o 'oci://__REGISTRY__:5000/[^"]*' "$PKG/manifests/wasmplugins/${cr}.json" | head -1)"
 done

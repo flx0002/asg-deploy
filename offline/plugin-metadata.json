@@ -1,0 +1,68 @@
+{
+  "_comment": "ASG WasmPlugin 展示元数据的唯一真源。Console「插件配置」页显示的名称/描述，仅来自 WasmPlugin CR 的两条注解（higress.io/wasm-plugin-title / higress.io/wasm-plugin-description，后端 KubernetesModelConverter 读取）。pack-offline.sh 在导出 CR 时按本文件对 managed=true 的插件强制写入注解，因此集群 CR 注解被误删、或在别的环境重装，都不会再丢文案。",
+  "_fields": {
+    "cr": "WasmPlugin CR 名（higress-system 命名空间）",
+    "title": "写入注解 higress.io/wasm-plugin-title",
+    "description": "写入注解 higress.io/wasm-plugin-description",
+    "managed": "true = 本文件管理，打包时强制覆盖；false = Higress 官方内置插件，文案来自上游 catalog，不覆盖"
+  },
+  "_maintenance": [
+    "改文案：只改本文件 → 重跑 offline/pack-offline.sh 重新出包 → 目标机 install.sh/upgrade.sh 生效",
+    "已在跑的环境：kubectl annotate wasmplugin <cr> -n higress-system --overwrite higress.io/wasm-plugin-title=... higress.io/wasm-plugin-description=...",
+    "人工清单见 docs/插件元数据清单.md（由本文件渲染，勿手改）",
+    "新增自研插件：本文件加一条 managed=true，并同步 pack-offline.sh 的 PLUGIN_CRS"
+  ],
+  "plugins": [
+    {
+      "cr": "ai-agent-guard",
+      "title": "AI Agent Guard",
+      "description": "智能体执行链安全防护",
+      "managed": true
+    },
+    {
+      "cr": "ai-pii-guard",
+      "title": "AI PII Guard",
+      "description": "AI 请求与响应中的个人敏感信息（PII）自动识别与脱敏，覆盖邮箱、手机号、身份证、信用卡、IP、密钥等",
+      "managed": true
+    },
+    {
+      "cr": "ai-prompt-guard",
+      "title": "AI Prompt Guard",
+      "description": "AI提示注入与越狱检测，拦截恶意提示并记录安全事件审计日志",
+      "managed": true
+    },
+    {
+      "cr": "ai-shadow-detect",
+      "title": "AI Shadow Detect",
+      "description": "影子 AI 使用检测与管控：识别未授权的 AI 服务访问，按分类库告警或拦截上报",
+      "managed": true
+    },
+    {
+      "cr": "ai-token-billing",
+      "title": "AI Token Billing",
+      "description": "AI Token 计量计费（按 consumer 累计 token 消耗，支持配额强制与权重计费）",
+      "managed": true
+    },
+    {
+      "cr": "ai-quota",
+      "title": "AI Quota",
+      "description": "AI 配额管理（按 consumer 查询/刷新/增减，配额耗尽拒绝请求）",
+      "managed": false,
+      "note": "Higress 官方内置插件，仅镜像本地化；文案以集群/上游为准，本文件不覆盖"
+    },
+    {
+      "cr": "key-auth.internal",
+      "title": "Key Auth",
+      "description": "Authentication based on API Key.",
+      "managed": false,
+      "note": "Higress 官方内置实例，文案以集群/上游为准，本文件不覆盖"
+    },
+    {
+      "cr": "waf-1.0.0",
+      "title": "WAF",
+      "description": "Support configuring WAF rules based on OWASP ModSecurity Core Rule Set (CRS).",
+      "managed": false,
+      "note": "Higress 官方内置插件，仅镜像本地化；文案以集群/上游为准，本文件不覆盖"
+    }
+  ]
+}
