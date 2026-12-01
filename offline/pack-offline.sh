@@ -24,8 +24,9 @@ DEPLOY_SRC="${DEPLOY_SRC:-/home/wnt/ASG/asg-deploy}"
 BYPASS_SRC="${BYPASS_SRC:-$DEPLOY_SRC/bypass-guard}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 7 个自研插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
-PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal)
+# 插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
+# waf-1.0.0 为 Higress 官方内置插件(built-in=true)，与 key-auth.internal 同模式：镜像本地化、CR 原样导出
+PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
 
 echo "########## [0] 依赖与环境检查 ##########"
 for c in docker kubectl go python3 tar; do
@@ -55,7 +56,7 @@ docker save kindest/node:v1.31.0 -o "$PKG/images/kind-node.tar"
 docker image inspect registry:2 >/dev/null 2>&1 || docker pull registry:2
 docker save registry:2 -o "$PKG/images/registry.tar"
 
-echo "########## [4] 从现网 registry 导出 7 个自研插件镜像 ##########"
+echo "########## [4] 从现网 registry 导出 8 个插件镜像 ##########"
 PLUGIN_REFS=()
 for cr in "${PLUGIN_CRS[@]}"; do
   url=$(kubectl get wasmplugin "$cr" -n "$NS" -o jsonpath='{.spec.url}')
@@ -67,7 +68,7 @@ for cr in "${PLUGIN_CRS[@]}"; do
 done
 docker save "${PLUGIN_REFS[@]}" -o "$PKG/images/plugins.tar"
 
-echo "########## [5] 导出 7 个自研 WasmPlugin CR 模板(url 占位符化) ##########"
+echo "########## [5] 导出 8 个 WasmPlugin CR 模板(url 占位符化) ##########"
 # 清理 metadata 冗余(creationTimestamp/uid/managedFields/last-applied...)，
 # 并把 oci://<IP>:5000 替换为 oci://__REGISTRY__:5000，install.sh 现场再渲染为实际 IP
 # 自研插件按 custom 归一化(见下 python 块)：强制 wasm-plugin-built-in=false 且

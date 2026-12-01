@@ -116,7 +116,7 @@ else REG_IP="__REG_IP__"; fi
 echo "  registry 集群内地址 = $REG_IP:5000 (将渲染进 WasmPlugin CR)"
 
 # ---------- [4] 推送插件镜像到 registry(精确按 CR 引用) ----------
-log "[4/11] 推送 7 个自研插件镜像到 registry"
+log "[4/11] 推送 8 个插件镜像到 registry"
 for f in "$PKG_DIR"/manifests/wasmplugins/*.json; do
   repo_tag=$(grep -o 'oci://__REGISTRY__:5000/[^"]*' "$f" | head -1 | sed 's#oci://__REGISTRY__:5000/##')
   [ -n "$repo_tag" ] || continue
@@ -175,7 +175,7 @@ else
 fi
 
 # ---------- [9] 渲染 + apply 自研 WasmPlugin CR ----------
-log "[9/11] 部署 7 个自研 WasmPlugin(动态渲染 registry 地址)"
+log "[9/11] 部署 8 个 WasmPlugin(动态渲染 registry 地址)"
 # 先注册集群内 redis 服务源(McpBridge)：ai-quota/ai-token-billing/ai-agent-guard 依赖
 # redis-stack-server.internal.dns，缺失则网关插件反复报 "failed to init redis: bad argument"。
 run "sed 's/higress-system/$NS/g' '$PKG_DIR/manifests/mcpbridge-redis.yaml' | kubectl apply -f -"
@@ -187,7 +187,7 @@ if [ "$DRY_RUN" = 0 ]; then
     kubectl apply -f "$TMP/$b" && echo "  applied $b"
   done
   rm -rf "$TMP"
-else echo "  [dry-run] sed __REGISTRY__->$REG_IP 渲染 7 个 CR 并 kubectl apply"; fi
+else echo "  [dry-run] sed __REGISTRY__->$REG_IP 渲染 8 个 CR 并 kubectl apply"; fi
 
 # ---------- [10] 部署 bypass-guard 旁路采集器(数据面) ----------
 log "[10/11] 部署 bypass-guard 旁路采集器"

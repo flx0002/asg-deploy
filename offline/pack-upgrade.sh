@@ -25,8 +25,9 @@ BYPASS_SRC=/home/wnt/ASG/asg-deploy/bypass-guard  # 采集器源码权威
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONSOLE_IMAGE="wntasg-console:$NEWVER"
 
-# 7 个自研插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
-PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal)
+# 插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
+# waf-1.0.0 为 Higress 官方内置插件(built-in=true)，仅镜像本地化
+PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
 
 echo "########## [0] 依赖与前置检查 ##########"
 for c in docker kubectl go tar sha256sum; do
@@ -64,7 +65,7 @@ for img in "${POD_IMGS[@]}"; do
 done
 docker save "${POD_IMGS[@]}" -o "$PKG/images/pod-images.tar"
 
-echo "########## [3] 导出 7 个自研插件镜像 + 生成 plugins.map ##########"
+echo "########## [3] 导出 8 个插件镜像 + 生成 plugins.map ##########"
 # plugins.map 每行: <CR名> <repo:tag>；供现场 upgrade.sh 推镜像 + patch CR 的 spec.url
 PLUGIN_REFS=(); : > "$PKG/plugins.map"
 for cr in "${PLUGIN_CRS[@]}"; do
