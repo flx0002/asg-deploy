@@ -129,6 +129,9 @@ admin:
   username: admin
   displayName: Admin
   password: "" # If set, the value will be used as the admin password for login.
+  # 上游 96ff697 起 Basic Auth 默认关闭（higress-console.admin.basic-auth.enabled=false），
+  # 会使既有 curl / 脚本 / 验证工具的 -u 调用全部 401；这里显式开启以保持调用方式不变。
+  basicAuthEnabled: true
 
 chat:
   enabled: false

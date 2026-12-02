@@ -78,6 +78,8 @@ spec:
               value: {{ include "higress-console.name" . }}
             - name: HIGRESS_CONSOLE_CONFIG_MAP_NAME
               value: {{ include "higress-console.name" . }}
+            - name: HIGRESS_CONSOLE_ADMIN_BASIC_AUTH_ENABLED
+              value: {{ .Values.admin.basicAuthEnabled | quote }}
             - name: HIGRESS_CONSOLE_SERVICE_HOST
               value: {{ include "higress-console.name" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.proxy.clusterDomain }}
             - name: HIGRESS_CONSOLE_SERVICE_PORT
