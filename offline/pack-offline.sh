@@ -10,7 +10,7 @@
 # ============================================================
 set -euo pipefail
 
-VERSION="${1:-V100R001C01B010}"
+VERSION="${1:-V100R001C01B020}"
 # 架构后缀：产物包名区分 amd64/arm64，避免跨架构误用（在 arm64 构建机跑天然产 arm64 包）
 ARCH="$(uname -m)"; case "$ARCH" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; esac
 PKGNAME="asg-offline-${VERSION}-${ARCH}.tar.gz"

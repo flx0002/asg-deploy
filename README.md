@@ -6,7 +6,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| helm/console | ASG 自建 console chart（21 文件，version 2.2.4（appVersion V100R001C01B010），含 asg env 注入块 + strategy 滚动更新段） |
+| helm/console | ASG 自建 console chart（21 文件，version 2.2.4（appVersion V100R001C01B020），含 asg env 注入块 + strategy 滚动更新段） |
 | helm/core | 上游 higress core chart 2.2.4 + ASG 定制 3 文件（IR-076 HA：hostPort 仅单副本渲染、local/kind 多副本放开；configmap wasm 指标 stats_tags 打标） |
 | helm/higress | 上游 higress chart 2.2.4 + 定制 2 文件（console 依赖指向本地 file://../console 2.2.4） |
 | values/values-prod.yaml | 生产 values 模板（多副本/滚动更新/asg 配置） |

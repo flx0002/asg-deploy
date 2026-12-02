@@ -5,4 +5,4 @@ type: application
 version: 2.2.4
 sources:
   - https://github.com/flx0002g/AISecGw-console
-appVersion: "V100R001C01B010"
+appVersion: "V100R001C01B020"
