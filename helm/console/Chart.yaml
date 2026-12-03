@@ -2,7 +2,7 @@ apiVersion: v2
 name: higress-console
 description: Management console for WntASG (AISecGw)
 type: application
-version: 2.2.4
+version: 2.2.8
 sources:
   - https://github.com/flx0002g/AISecGw-console
 appVersion: "V100R001C01B020"

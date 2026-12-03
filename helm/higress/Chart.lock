@@ -1,9 +1,9 @@
 dependencies:
 - name: higress-core
   repository: file://../core
-  version: 2.2.4
+  version: 2.2.8
 - name: higress-console
   repository: file://../console
-  version: 2.2.4
-digest: sha256:3a55691840705ded100ba6a1da6db1cce7dc8dacbf0f115e0b868e5195d1ed38
-generated: "2026-08-25T21:38:31.811146195+08:00"
+  version: 2.2.8
+digest: sha256:593950679ad665c22fc7e574591def606a821960141c9c11007a6d4ef1bee2d7
+generated: "2026-12-03T10:46:39.272194587+08:00"
