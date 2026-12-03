@@ -74,6 +74,8 @@ spec:
             {{- end }}
             - name: HIGRESS_CONSOLE_NS
               value: {{ .Release.Namespace }}
+            - name: HIGRESS_CONSOLE_BUILD_VERSION
+              value: {{ .Chart.AppVersion | quote }}
             - name: HIGRESS_CONSOLE_SECRET_NAME
               value: {{ include "higress-console.name" . }}
             - name: HIGRESS_CONSOLE_CONFIG_MAP_NAME
