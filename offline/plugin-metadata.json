@@ -20,6 +20,12 @@
       "managed": true
     },
     {
+      "cr": "asg-data-masking",
+      "title": "ASG Data Masking",
+      "description": "AI 数据脱敏：敏感词拦截与替换、检测模式（告警/拦截）、安全事件（审计由 ai_log 统一采集）",
+      "managed": true
+    },
+    {
       "cr": "ai-pii-guard",
       "title": "AI PII Guard",
       "description": "AI 请求与响应中的个人敏感信息（PII）自动识别与脱敏，覆盖邮箱、手机号、身份证、信用卡、IP、密钥等",

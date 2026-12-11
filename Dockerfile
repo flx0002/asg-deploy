@@ -7,6 +7,13 @@ WORKDIR /build
 # Copy maven settings (aliyun mirror) for stable dependency download
 COPY .asg-settings.xml /build/settings.xml
 
+# Seed the Maven wrapper distribution from the build context: fetching it from
+# repo.maven.apache.org stalls on this network, which made every image build hang.
+COPY .asg-maven-dists.tgz /tmp/asg-maven-dists.tgz
+RUN mkdir -p /root/.m2/wrapper/dists \
+ && tar -C /root/.m2/wrapper/dists -xzf /tmp/asg-maven-dists.tgz \
+ && rm -f /tmp/asg-maven-dists.tgz
+
 # Copy ASG extension jar + pom (injected by build-and-deploy.sh from local ~/.m2)
 COPY .asg-console-extension.jar /build/asg-console-extension.jar
 COPY .asg-console-extension.pom /build/asg-console-extension.pom

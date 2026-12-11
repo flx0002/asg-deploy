@@ -1,0 +1,22 @@
+apiVersion: extensions.higress.io/v1alpha1
+kind: WasmPlugin
+metadata:
+  name: asg-data-masking
+  namespace: higress-system
+  labels:
+    higress.io/resource-definer: higress
+    higress.io/wasm-plugin-built-in: "false"
+    higress.io/wasm-plugin-category: ai
+    higress.io/wasm-plugin-name: asg-data-masking
+    higress.io/wasm-plugin-version: 1.0.4
+  annotations:
+    higress.io/wasm-plugin-title: ASG Data Masking
+    higress.io/wasm-plugin-description: "AI 数据脱敏：敏感词拦截与替换、检测模式（告警/拦截）、安全事件（审计由 ai_log 统一采集）"
+spec:
+  defaultConfigDisable: true
+  failStrategy: FAIL_OPEN
+  imagePullPolicy: Always
+  matchRules: []
+  phase: AUTHN
+  priority: 991
+  url: oci://172.22.0.3:5000/plugins/asg-data-masking:1.0.4

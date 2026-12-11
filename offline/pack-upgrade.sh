@@ -27,7 +27,7 @@ CONSOLE_IMAGE="wntasg-console:$NEWVER"
 
 # 插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
 # waf-1.0.0 为 Higress 官方内置插件(built-in=true)，仅镜像本地化
-PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
+PLUGIN_CRS=(ai-agent-guard asg-data-masking ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
 
 echo "########## [0] 依赖与前置检查 ##########"
 for c in docker kubectl go tar sha256sum; do

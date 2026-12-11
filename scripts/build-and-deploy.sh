@@ -26,7 +26,9 @@ build_image() {
     cp "${DEPLOY_DIR}/maven/settings.xml" "${CONSOLE_DIR}/.asg-settings.xml"
     cp "${EXT_JAR}" "${CONSOLE_DIR}/.asg-console-extension.jar"
     cp "${EXT_POM}" "${CONSOLE_DIR}/.asg-console-extension.pom"
-    trap 'rm -f "${CONSOLE_DIR}/.asg-settings.xml" "${CONSOLE_DIR}/.asg-console-extension.jar" "${CONSOLE_DIR}/.asg-console-extension.pom"' EXIT
+    [ -d "${HOME}/.m2/wrapper/dists" ] || { echo "!! 缺少 ${HOME}/.m2/wrapper/dists（mvnw 发行版缓存）"; exit 1; }
+    tar -C "${HOME}/.m2/wrapper/dists" --exclude='*.zip' -czf "${CONSOLE_DIR}/.asg-maven-dists.tgz" .
+    trap 'rm -f "${CONSOLE_DIR}/.asg-settings.xml" "${CONSOLE_DIR}/.asg-console-extension.jar" "${CONSOLE_DIR}/.asg-console-extension.pom" "${CONSOLE_DIR}/.asg-maven-dists.tgz"' EXIT
     export DOCKER_BUILDKIT=1
     docker build -t "${FULL_IMAGE}" -f "${DEPLOY_DIR}/Dockerfile" "${CONSOLE_DIR}"
     echo "=== Build complete: ${FULL_IMAGE} ==="

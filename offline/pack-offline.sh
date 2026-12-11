@@ -26,7 +26,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 插件的 WasmPlugin CR 名（url 版本从 CR 动态解析，不写死）
 # waf-1.0.0 为 Higress 官方内置插件(built-in=true)，与 key-auth.internal 同模式：镜像本地化、CR 原样导出
-PLUGIN_CRS=(ai-agent-guard ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
+PLUGIN_CRS=(ai-agent-guard asg-data-masking ai-pii-guard ai-prompt-guard ai-quota ai-shadow-detect ai-token-billing key-auth.internal waf-1.0.0)
 # 插件展示元数据(Console 插件页的名称/描述)唯一真源。managed=true 的插件在 [5] 导出时
 # 强制写入注解，避免源集群 CR 缺注解时把"插件页看不到名称和描述"固化进离线包。
 PLUGIN_META="$SCRIPT_DIR/plugin-metadata.json"
