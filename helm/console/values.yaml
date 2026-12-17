@@ -51,10 +51,24 @@ global:
       ports:
         http: 3100
         grpc: 9095
+      # 会话日志本地留存天数：默认 30 天，能力上限 180 天（合规标准要求，不因磁盘不足砍标准）。
+      # 部署侧按此值提供容量：QPS100 下 30 天需 ≥64Gi、180 天需 ≥300Gi（或对接外部存储）。
+      # 联动 loki.yaml 的 compactor.retention_period 与 reject_old_samples_max_age。
+      retentionDays: 30
+      # PVC 容量由部署侧按 retentionDays 配置（local-path StorageClass 不支持在线扩容，
+      # 全新部署请直接改此值；存量 PVC 需重建，现网 Loki 原本零数据可直接重建）。
       storage: 1Gi
       pvc:
         storageClassName: ""
       securityContext: {}
+      # Loki 容器资源上限，避免三件套挤占单节点 4C/15.5Gi 里的安全事件链资源。
+      resources:
+        limits:
+          cpu: 500m
+          memory: 1Gi
+        requests:
+          cpu: 100m
+          memory: 256Mi
 
   pvc:
     rwxSupported: false
@@ -148,7 +162,10 @@ certmanager:
     tag: v1.11.0
 
 o11y:
-  __placeholder__: true
+  # 启用 console 侧可观测三件套（grafana/loki/prometheus）——会话日志的 Loki 存储依赖它。
+  # 注意：这与 core chart 的 global.o11y（控制 gateway 的 promtail sidecar）是两套独立开关。
+  # 这里开启只渲染三件套；core 侧 global.o11y.enabled 保持 false，promtail 不会复活采空文件。
+  enabled: true
 
 pvc:
   __placeholder__: true

@@ -4,6 +4,10 @@
 {{- $config := $o11y.loki }}
 {{- $ports := $config.ports -}}
 {{- $storageClassName := $config.pvc.storageClassName }}
+{{- /* 会话日志留存期：默认 30 天，能力上限 180 天；换算成 Loki retention 小时数 */}}
+{{- $retentionDays := int (default 30 $config.retentionDays) }}
+{{- if gt $retentionDays 180 }}{{- fail "o11y.loki.retentionDays must be <= 180 (compliance cap)" }}{{- end }}
+{{- $retentionHours := mul $retentionDays 24 }}
 {{- $existedPvc := (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $appName) }}
 {{- if $existedPvc }}
   {{- if $existedPvc.spec }}
@@ -23,13 +27,20 @@ data:
   config.yaml: |
     auth_enabled: false
     common:
-      compactor_address: 'loki'
+      compactor_address: '{{ $appName }}'
       path_prefix: /var/loki
       replication_factor: 1
       storage:
         filesystem:
           chunks_directory: /var/loki/chunks
           rules_directory: /var/loki/rules
+    compactor:
+      working_directory: /var/loki/compactor
+      shared_store: filesystem
+      compaction_interval: 10m
+      retention_enabled: true
+      retention_delete_delay: 2h
+      retention_delete_worker_count: 150
     frontend:
       scheduler_address: ""
     frontend_worker:
@@ -38,8 +49,10 @@ data:
       mode: ring
     limits_config:
       max_cache_freshness_per_query: 10m
+      # 会话日志留存期随 o11y.loki.retentionDays 联动（默认 30 天，上限 180 天）
+      retention_period: {{ $retentionHours }}h
       reject_old_samples: true
-      reject_old_samples_max_age: 168h
+      reject_old_samples_max_age: {{ $retentionHours }}h
       split_queries_by_interval: 15m
     memberlist:
       join_members:
@@ -129,6 +142,10 @@ spec:
         - -target=all
         image: {{ $config.image.repository }}:{{ $config.image.tag }}
         imagePullPolicy: IfNotPresent
+        {{- if $config.resources }}
+        resources:
+          {{- toYaml $config.resources | nindent 10 }}
+        {{- end }}
         ports:
         - containerPort: {{ $ports.http }}
           name: http-metrics
