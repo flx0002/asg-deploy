@@ -7,6 +7,7 @@ metadata:
     {{- include "higress-console.labels" . | nindent 4 }}
 data:
   login.prompt: {{ .Values.web.login.prompt | quote }}
+  index.redirect-target: {{ .Values.web.index.redirectTarget | quote }}
   chat.enabled: {{ .Values.chat.enabled | quote }}
   chat.endpoint: {{ .Values.chat.endpoint | quote }}
 ---

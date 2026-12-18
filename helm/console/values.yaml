@@ -133,6 +133,9 @@ affinity: {}
 tolerations: {}
 
 web:
+  # ASG: 登录后默认落地页。上游默认跳 /route（本产品已隐藏），改跳 AI 路由管理页。
+  index:
+    redirectTarget: /ai/route
   login:
     prompt: "" # If set, a prompt message will be displayed on the login page.
 
