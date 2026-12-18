@@ -18,6 +18,59 @@
 {{- end }}
 {{- $pvc := merge (dict) .Values.pvc .Values.global.pvc}}
 {{- $existedDeployment := (lookup "apps/v1" "Deployment" .Release.Namespace $appName) }}
+{{- /* Loki 鉴权凭据：用户名固定 asg，密码与 bcrypt htpasswd 首次随机生成后用 lookup 保留，升级不轮换。 */}}
+{{- $authSecretName := printf "%s-auth" $appName }}
+{{- $existAuth := (lookup "v1" "Secret" .Release.Namespace $authSecretName) }}
+{{- $lokiUser := "asg" }}
+{{- $lokiPass := "" }}
+{{- $lokiHtpasswd := "" }}
+{{- if and $existAuth $existAuth.data }}
+  {{- if $existAuth.data.ASG_LOKI_PASSWORD }}
+    {{- $lokiPass = b64dec (index $existAuth.data "ASG_LOKI_PASSWORD") }}
+  {{- end }}
+  {{- if $existAuth.data.htpasswd }}
+    {{- $lokiHtpasswd = b64dec (index $existAuth.data "htpasswd") }}
+  {{- end }}
+{{- end }}
+{{- if not $lokiPass }}
+  {{- $lokiPass = randAlphaNum 32 }}
+{{- end }}
+{{- if not $lokiHtpasswd }}
+  {{- $lokiHtpasswd = printf "%s:%s" $lokiUser (bcrypt $lokiPass) }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $authSecretName }}
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  ASG_LOKI_USER: {{ $lokiUser | b64enc }}
+  ASG_LOKI_PASSWORD: {{ $lokiPass | b64enc }}
+  htpasswd: {{ $lokiHtpasswd | b64enc }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $appName }}-auth-proxy
+  namespace: {{ .Release.Namespace }}
+data:
+  nginx.conf: |
+    server {
+      listen 3101;
+      server_name _;
+      location = /ready {
+        proxy_pass http://127.0.0.1:{{ $ports.http }}/ready;
+      }
+      location / {
+        auth_basic "ASG Loki";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        proxy_set_header X-Scope-OrgID fake;
+        proxy_pass http://127.0.0.1:{{ $ports.http }};
+        proxy_read_timeout 300s;
+      }
+    }
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -25,9 +78,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   config.yaml: |
-    auth_enabled: false
+    auth_enabled: true
     common:
-      compactor_address: '{{ $appName }}'
+      compactor_address: '{{ $appName }}-internal'
       path_prefix: /var/loki
       replication_factor: 1
       storage:
@@ -126,6 +179,9 @@ spec:
     metadata:
       labels:
         app: {{ $appName }}
+      annotations:
+        # 配置关键项变更时驱动 Loki pod 滚动（遵循纪律：不用 rollout restart）。
+        asg.io/config-hash: {{ printf "auth=%s|compactor=%s|retention=%s" "true" (printf "%s-internal" $appName) (toString $retentionHours) | sha256sum | trunc 16 | quote }}
     spec:
       securityContext:
       {{- if $config.securityContext }}
@@ -181,6 +237,21 @@ spec:
           name: runtime-config
         - mountPath: /var/loki
           name: storage
+      - name: loki-auth-proxy
+        image: nginx:alpine
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 3101
+          name: auth-http
+          protocol: TCP
+        volumeMounts:
+        - mountPath: /etc/nginx/conf.d/default.conf
+          name: auth-proxy-conf
+          subPath: nginx.conf
+        - mountPath: /etc/nginx/auth/htpasswd
+          name: auth-secret
+          subPath: htpasswd
+          readOnly: true
       restartPolicy: Always
       volumes:
       - name: storage
@@ -199,6 +270,14 @@ spec:
         configMap:
           defaultMode: 420
           name: {{ $appName }}-runtime
+      - name: auth-proxy-conf
+        configMap:
+          defaultMode: 420
+          name: {{ $appName }}-auth-proxy
+      - name: auth-secret
+        secret:
+          defaultMode: 420
+          secretName: {{ $authSecretName }}
 ---
 apiVersion: v1
 kind: Service
@@ -210,7 +289,7 @@ spec:
   - port: {{ $ports.http }}
     protocol: TCP
     name: http-metrics
-    targetPort: http-metrics
+    targetPort: auth-http
   - port: {{ $ports.grpc }}
     protocol: TCP
     name: grpc
@@ -219,6 +298,23 @@ spec:
     protocol: TCP
     name: http-memberlist
     targetPort: http-memberlist
+  selector:
+    app: {{ $appName }}
+  sessionAffinity: None
+  type: ClusterIP
+---
+{{- /* Loki 内部组件（compactor/ruler）自调用直连 3100，不经鉴权代理，避免 delete store 初始化超时。仅集群内可见。 */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $appName }}-internal
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+  - port: {{ $ports.http }}
+    protocol: TCP
+    name: http
+    targetPort: http-metrics
   selector:
     app: {{ $appName }}
   sessionAffinity: None

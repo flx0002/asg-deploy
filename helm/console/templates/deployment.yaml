@@ -99,6 +99,17 @@ spec:
               value: http://{{ include "higress-console-prometheus.name" . }}.{{ .Release.Namespace }}:{{ $o11y.prometheus.port }}{{ include "higress-console-prometheus.path" . }}
             - name: HIGRESS_CONSOLE_DASHBOARD_DATASOURCE_LOKI_URL
               value: http://{{ include "higress-console-loki.name" . }}.{{ .Release.Namespace }}:{{ $o11y.loki.ports.http }}
+            {{- /* 会话日志采集/查询访问带鉴权的 Loki：凭据来自 loki.yaml 生成的 Secret。 */}}
+            - name: ASG_LOKI_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "higress-console-loki.name" . }}-auth
+                  key: ASG_LOKI_USER
+            - name: ASG_LOKI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "higress-console-loki.name" . }}-auth
+                  key: ASG_LOKI_PASSWORD
             {{- end }}
             {{- if .Values.global.ingressClass }}
             - name: HIGRESS_CONSOLE_CONTROLLER_INGRESS_CLASS_NAME
