@@ -243,6 +243,8 @@ if [ "$DRY_RUN" = 0 ]; then
 fi
 
 echo -e "\n\033[1;32m========== ASG 升级完成 → $NEWVER ==========\033[0m"
-echo "  Console 管理台 : http://$(hostname -I 2>/dev/null | awk '{print $1}'):$CONSOLE_PORT"
+HTTPS_PORT="$(grep -E '^PORT=' /etc/asg/console-https.conf 2>/dev/null | tail -1 | cut -d= -f2 || true)"
+HTTPS_PORT="${HTTPS_PORT:-8440}"
+echo "  Console 管理台 : https://$(hostname -I 2>/dev/null | awk '{print $1}'):$HTTPS_PORT"
 echo "  备份目录       : $BACKUP_DIR (如需回滚)"
 echo "  回滚 helm      : helm rollback higress ${OLDREV} -n $NS"

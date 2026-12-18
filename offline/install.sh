@@ -30,6 +30,8 @@ REG_PORT="${REG_PORT:-5000}"
 GW_HTTP_PORT="${GW_HTTP_PORT:-80}"
 GW_HTTPS_PORT="${GW_HTTPS_PORT:-443}"
 CONSOLE_PORT="${CONSOLE_PORT:-30080}"
+# 控制台对外 HTTPS 端口（仅 HTTPS 通道，配置驱动：/etc/asg/console-https.conf）
+HTTPS_PORT="${HTTPS_PORT:-8440}"
 # bypass-guard 运行目录/服务名/日志：默认生产值；隔离验证时改独立值避免覆盖生产采集器
 BYPASS_RUN="${BYPASS_RUN:-/opt/asg-bypass-guard}"
 BYPASS_SVC="${BYPASS_SVC:-asg-bypass-guard}"
@@ -43,14 +45,15 @@ run(){ if [ "$DRY_RUN" = 1 ]; then echo "  [dry-run] $*"; else eval "$@"; fi; }
 # ---------- [0] 前置检查 ----------
 log "[0/11] 前置检查(root/工具链/离线包完整性)"
 [ "$(id -u)" = 0 ] || { echo "!! 需 root 执行: sudo bash install.sh"; exit 1; }
-for c in docker kind kubectl helm curl; do
+for c in docker kind kubectl helm curl socat openssl; do
   command -v "$c" >/dev/null 2>&1 || { echo "!! 缺少命令 $c，请先安装工具链(手册第二章)"; exit 1; }
 done
 for f in images/kind-node.tar images/registry.tar images/pod-images.tar images/plugins.tar \
          manifests/kind-config.yaml manifests/asg-mysql.yaml manifests/secret-mysql.json \
          manifests/mcpbridge-redis.yaml \
          asg-deploy/helm/higress/Chart.yaml asg-deploy/values/values-prod.yaml \
-         bypass-guard/asg-bypass-guard bypass-guard/config.yaml.tpl bypass-guard/asg-bypass-guard.service; do
+         bypass-guard/asg-bypass-guard bypass-guard/config.yaml.tpl bypass-guard/asg-bypass-guard.service \
+         https-proxy/asg-console-https.sh https-proxy/asg-console-https.service https-proxy/asg-console-https.conf.tpl; do
   [ -e "$PKG_DIR/$f" ] || { echo "!! 离线包缺少 $f(请用 pack-offline.sh 重新打包)"; exit 1; }
 done
 ldconfig -p 2>/dev/null | grep -q libpcap || echo "  ! 警告: 未检测到 libpcap，bypass-guard 可能无法启动(Debian/Ubuntu: apt install libpcap0.8；RHEL/银河麒麟: yum install libpcap)"
@@ -207,8 +210,31 @@ if [ "$DRY_RUN" = 0 ]; then
   echo "  ! 若旁路镜像口非 $IFACE，请改 $BYPASS_RUN/config.yaml 的 interface 后 systemctl restart $BYPASS_SVC"
 else echo "  [dry-run] 探测 NODE_IP/IFACE -> 渲染 config -> $BYPASS_RUN + systemd($BYPASS_SVC)"; fi
 
-# ---------- [11] 冒烟验证 ----------
-log "[11/11] 冒烟验证"
+# ---------- [11] 部署 Console HTTPS 反代(配置驱动端口，默认 8440) ----------
+log "[11/12] 部署 Console HTTPS 反代端口 $HTTPS_PORT"
+HOST_IP=$(hostname -I 2>/dev/null | awk "{print \$1}")
+if [ "$DRY_RUN" = 0 ]; then
+  mkdir -p /etc/asg /etc/ssl/asg
+  # 自签证书：CN/SAN = 首个宿主 IP；已存在则不覆盖(保留用户自定义证书)
+  if [ ! -f /etc/ssl/asg/console.crt ] || [ ! -f /etc/ssl/asg/console.key ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/asg/console.key \
+      -out /etc/ssl/asg/console.crt -days 3650 -subj "/CN=$HOST_IP" \
+      -addext "subjectAltName=IP:$HOST_IP" >/dev/null 2>&1
+    echo "  自签证书已生成(CN/SAN=$HOST_IP)"
+  fi
+  install -m 0755 "$PKG_DIR/https-proxy/asg-console-https.sh" /usr/local/sbin/asg-console-https.sh
+  install -m 0644 "$PKG_DIR/https-proxy/asg-console-https.service" /etc/systemd/system/asg-console-https.service
+  sed -e "s/__HTTPS_PORT__/$HTTPS_PORT/" -e "s#__BACKEND__#127.0.0.1:$CONSOLE_PORT#" \
+      "$PKG_DIR/https-proxy/asg-console-https.conf.tpl" > /etc/asg/console-https.conf
+  echo "  HTTPS 配置: PORT=$HTTPS_PORT BACKEND=127.0.0.1:$CONSOLE_PORT (改 PORT 后 restart 服务生效)"
+  systemctl daemon-reload && systemctl enable --now asg-console-https >/dev/null 2>&1
+  echo "  asg-console-https 已启动"
+else
+  echo "  [dry-run] 自签证书 + 渲染 https-proxy/conf(PORT=$HTTPS_PORT,BACKEND=127.0.0.1:$CONSOLE_PORT) + enable asg-console-https"
+fi
+
+# ---------- [12] 冒烟验证 ----------
+log "[12/12] 冒烟验证"
 HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 if [ "$DRY_RUN" = 0 ]; then
   sleep 5
@@ -220,7 +246,8 @@ if [ "$DRY_RUN" = 0 ]; then
   echo "  网关    http://$HOST_IP:$GW_HTTP_PORT       -> HTTP $c2"
 fi
 echo -e "\n\033[1;32m========== ASG 部署完成 ==========\033[0m"
-echo "  Console 管理台 : http://$HOST_IP:$CONSOLE_PORT   (账号 admin / admin123)"
+echo "  Console 管理台 : https://$HOST_IP:$HTTPS_PORT   (账号 admin / admin123；仅 HTTPS，自签证书首次需信任)"
+echo "  改 HTTPS 端口 : 编辑 /etc/asg/console-https.conf 的 PORT，再 systemctl restart asg-console-https"
 echo "  网关入口       : http://$HOST_IP:$GW_HTTP_PORT  |  https://$HOST_IP:$GW_HTTPS_PORT"
 echo "  私有 registry  : $REG_IP:5000 (集群内插件拉取)"
 echo "  旁路采集器     : systemctl status $BYPASS_SVC"

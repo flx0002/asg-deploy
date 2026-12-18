@@ -167,6 +167,8 @@ cp "$SCRIPT_DIR/install.sh"                    "$PKG/"
 cp "$SCRIPT_DIR/manifests/kind-config.yaml"    "$PKG/manifests/"
 cp "$SCRIPT_DIR/manifests/asg-mysql.yaml"      "$PKG/manifests/"
 cp "$SCRIPT_DIR/manifests/mcpbridge-redis.yaml" "$PKG/manifests/"
+mkdir -p "$PKG/https-proxy"
+cp "$SCRIPT_DIR/https-proxy/"*                 "$PKG/https-proxy/"
 echo "$VERSION" > "$PKG/VERSION"
 
 echo "########## [8b] 规范化包内文本行尾(源文件可能含 Windows CRLF) ##########"

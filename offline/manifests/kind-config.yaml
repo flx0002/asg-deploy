@@ -2,7 +2,7 @@
 # ASG Kind 集群配置 —— install.sh 创建集群时使用
 # 端口映射依据现网(192.168.122.156)实测 docker PortBindings 反推：
 #   现网原仅暴露 80/443(网关) + 6443(apiserver)，Console 走 port-forward(asg-console-pf→28080)；
-#   本配置在此基础上新增 30080 直连映射(见下)，使宿主机可 http://<host>:30080 免 port-forward 访问 Console。
+#   本配置将 30080 仅绑回环(见下)，Console 对外统一走 HTTPS 反代(asg-console-https)。
 #   注：30080 宿主机→节点映射为本次新增，现网既有集群未含此映射，需新建集群方可生效。
 # ============================================================
 kind: Cluster
@@ -19,8 +19,10 @@ nodes:
   - containerPort: 443
     hostPort: 443
     protocol: TCP
-  # Console 便捷访问（宿主机直接 http://<host>:30080，免 port-forward 服务）
-  # 现网原用 asg-console-pf(port-forward)，此处简化为固定端口映射
+  # Console 内部转发端口：仅绑回环，外部无法直连 HTTP。
+  # 对外统一走 asg-console-https 反代(默认 8440，端口由 /etc/asg/console-https.conf 配置)。
+  # socat 从回环 127.0.0.1:30080 转发；install.sh 的 /system/init 与冒烟也走回环，不受影响。
   - containerPort: 30080
     hostPort: 30080
+    listenAddress: "127.0.0.1"
     protocol: TCP

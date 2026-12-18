@@ -1,0 +1,14 @@
+[Unit]
+Description=ASG console HTTPS proxy (config-driven port via /etc/asg/console-https.conf)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/asg-console-https.sh
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
